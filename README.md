@@ -4,6 +4,115 @@ ElizaOS plugin for the DeScAI Molecule IP-NFT pipeline. Discovers IP-NFTs from t
 
 > **Status:** The Cloudflare D1 archive integration is currently **not working**. Discovery completes locally and writes to Postgres, but the D1 table upload step fails with an account authorization error. This does not block the DKG publishing pipeline.
 
+## Setup and installation
+
+### 1. Prerequisites
+
+- Node.js 22+ and npm.
+- Postgres running locally with two databases created, e.g. `molecule` and `events`.
+- A running DKG node: `source ~/.dkg/start-env.sh && dkg start`.
+- A Molecule API key.
+
+### 2. Place the plugin next to the agent
+
+The agent is configured to load the plugin from a sibling directory:
+
+```text
+workspace/
+  descai-agent/
+  plugin-molecule/
+```
+
+Clone the plugin repo next to your agent:
+
+```bash
+cd workspace
+git clone https://github.com/DeScAI-Team/plugin-molecule.git
+```
+
+The agent's `package.json` already references it:
+
+```json
+"@descai/plugin-molecule": "file:../plugin-molecule"
+```
+
+Alternatively, install it directly from GitHub:
+
+```bash
+cd descai-agent
+npm install github:DeScAI-Team/plugin-molecule
+```
+
+### 3. Install and build
+
+```bash
+cd plugin-molecule
+npm install
+npm run build
+
+cd ../descai-agent
+npm install
+```
+
+### 4. Configure environment
+
+Copy the example env file and fill in the real values:
+
+```bash
+cd plugin-molecule
+cp .env.example .env
+```
+
+Required values:
+
+| Variable | What to fill in |
+|---|---|
+| `MOLECULE_API_KEY` | Your Molecule GraphQL API key |
+| `DISCOVERY_POSTGRES_URL` | Postgres URL for `discoveries` and `events` tables |
+| `GRAPH_BUILDER_POSTGRES_URL` | Postgres URL for `orgs`, `labs`, `ipnfts`, `files` tables |
+| `EVENTS_DB` | Postgres URL for DKG versioning events |
+| `GRAPH_BUILDER_DKG_CONTEXT_GRAPH_ID` | The DKG context graph to publish to |
+
+The Postgres databases can be the same database or separate; the plugin uses different table names. The example defaults assume `postgres` user on `localhost:5432`.
+
+Optional overrides: `IPNFT_RPC_URL`, `IPFS_GATEWAYS`, `MOLECULE_PIPELINE_INTERVAL_MS`.
+
+### 5. Register the plugin
+
+The `descai-agent` already registers the plugin in `src/index.ts`:
+
+```typescript
+import moleculePlugin from '@descai/plugin-molecule';
+
+const projectPlugins: Plugin[] = [
+  dkgPlugin as unknown as Plugin,
+  ...(process.env.MOLECULE_API_KEY?.trim() ? [moleculePlugin as unknown as Plugin] : []),
+];
+```
+
+The plugin is enabled automatically when `MOLECULE_API_KEY` is set in the agent's environment.
+
+### 6. Build and run the agent
+
+```bash
+cd descai-agent
+npm run build
+npm run start
+```
+
+### 7. Verify
+
+In the agent logs you should see:
+
+```text
+Starting Molecule pipeline service
+Molecule pipeline starting (scriptsDir=/.../plugin-molecule/scripts)
+Spawning pipeline script (scriptPath=/.../plugin-molecule/scripts/discover.mjs, nodePath=node)
+Molecule pipeline complete
+```
+
+No `bun.exe` or `ENOENT` errors should appear.
+
 ## What it does
 
 The plugin runs four ordered pipeline stages:
