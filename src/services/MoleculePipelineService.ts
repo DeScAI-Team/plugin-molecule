@@ -1,14 +1,15 @@
 /**
  * ElizaOS-compatible Molecule pipeline service.
  *
- * Thin wrapper around the four scripts in plugin-molecule/scripts:
+ * Thin wrapper around the scripts in plugin-molecule/scripts:
  *   1. discover.mjs
- *   2. graph-builder.mjs --publish-vm
- *   3. build-ipnfts-and-labs.mjs --publish-vm
- *   4. add-files.mjs --publish-vm
+ *   2. graph-builder.mjs (WM-only)
+ *   3. build-ipnfts-and-labs.mjs (WM-only)
+ *   4. add-files.mjs (WM-only)
+ *   5. promote-wm-to-vm.mjs (snapshot-based dedup + promotion)
  *
- * Default publish path is VM-first (GRAPH_BUILDER_DKG_PUBLISH_VM defaults true).
- * Scripts still receive --publish-vm explicitly so intent is clear at spawn time.
+ * Builders write to working memory only; promotion to verifiable memory runs
+ * separately via the snapshot-based promoter.
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -20,12 +21,13 @@ import { Service, logger, type IAgentRuntime } from '@elizaos/core';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
-/** Ordered pipeline steps. discover has no --publish-vm (no DKG publish). */
+/** Ordered pipeline steps. Builders write WM-only; promoter handles VM. */
 const PIPELINE_STEPS: ReadonlyArray<{ script: string; args: string[] }> = [
   { script: 'discover.mjs', args: [] },
-  { script: 'graph-builder.mjs', args: ['--publish-vm'] },
-  { script: 'build-ipnfts-and-labs.mjs', args: ['--publish-vm'] },
-  { script: 'add-files.mjs', args: ['--publish-vm'] },
+  { script: 'graph-builder.mjs', args: [] },
+  { script: 'build-ipnfts-and-labs.mjs', args: [] },
+  { script: 'add-files.mjs', args: [] },
+  { script: 'promote-wm-to-vm.mjs', args: [] },
 ];
 
 function getScriptsDir(): string {
@@ -59,7 +61,7 @@ function getNodePath(): string {
 export class MoleculePipelineService extends Service {
   static serviceType = 'molecule-pipeline';
   capabilityDescription =
-    'Runs the Molecule discovery, graph-builder, labs/IP-NFT, and file pipelines in order and publishes KAs to verifiable memory.';
+    'Runs the Molecule discovery, graph-builder, labs/IP-NFT, and file pipelines in order, then promotes working-memory KAs to verifiable memory via snapshot-based dedup.';
 
   private intervalId: ReturnType<typeof setInterval> | null = null;
   private running = false;

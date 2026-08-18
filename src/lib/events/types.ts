@@ -23,6 +23,9 @@ export const EventType = {
   /** A DKG Knowledge Asset was updated. */
   KA_UPDATED: 'ka_updated',
 
+  /** A DKG Knowledge Asset working-memory draft was discarded as a duplicate. */
+  KA_DISCARDED: 'ka_discarded',
+
   /** Agent review of an IP-NFT, org, lab, or file. */
   AGENT_REVIEW: 'agent_review',
 

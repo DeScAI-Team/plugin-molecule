@@ -326,11 +326,10 @@ export async function insertLabs(client: pg.PoolClient, rows: LabRow[]): Promise
   return result.rowCount ?? 0;
 }
 
-/** Publish each labs row as its own KA via the DKG daemon API. */
+/** Publish each labs row as its own KA to working memory via the DKG daemon API. */
 export async function publishLabs(options?: {
   contextGraphId?: string;
   eventsClient?: pg.PoolClient;
-  alsoPublishVm?: boolean;
 }): Promise<PublishResult[]> {
   return publishTable({
     table: LABS_TABLE,
@@ -338,7 +337,6 @@ export async function publishLabs(options?: {
     namespace: LABS_NAMESPACE,
     predicateBase: LABS_PREDICATE_BASE,
     contextGraphId: options?.contextGraphId ?? graphBuilderConfig.dkgContextGraphId,
-    alsoPublishVm: options?.alsoPublishVm,
     namePrefix: 'lab',
     platformAnchor: graphBuilderConfig.orgsPlatformAnchor,
     platformPredicate: graphBuilderConfig.orgsPlatformPredicate,

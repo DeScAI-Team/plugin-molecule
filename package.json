@@ -58,6 +58,8 @@
     "d1-upload": "node scripts/d1-upload.mjs",
     "build-graph": "node scripts/build-ipnfts-and-labs.mjs",
     "add-files": "node scripts/add-files.mjs",
+    "snapshot-api": "node scripts/graph-snapshot-server.mjs",
+    "promote": "node scripts/promote-wm-to-vm.mjs",
     "test": "node --test dist/lib/events/hash.test.js"
   },
   "agentConfig": {

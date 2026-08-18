@@ -32,6 +32,13 @@ export const moleculePlugin: Plugin = {
 };
 
 export { MoleculePipelineService } from './services/MoleculePipelineService.js';
+export {
+  buildContextGraphSnapshot,
+  startSnapshotServer,
+  SnapshotDkgClient,
+  readDkgAuthToken,
+} from './lib/graph-snapshot/index.js';
 export type * from './types/molecule.js';
+export type * from './lib/graph-snapshot/index.js';
 
 export default moleculePlugin;

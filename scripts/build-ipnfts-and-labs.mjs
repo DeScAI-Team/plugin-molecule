@@ -46,10 +46,6 @@ import {
   publishTable,
 } from '../dist/lib/graph-builder/index.js';
 
-const alsoPublishVm = process.argv.includes('--publish-vm') ? true
-  : process.argv.includes('--wm-only') ? false
-  : graphBuilderConfig.publishVm;
-
 function slugifyAnchor(value) {
   return value
     .toLowerCase()
@@ -195,7 +191,7 @@ async function main() {
   console.log(`Events DB: ${discoveryConfig.eventsPostgresUrl}`);
   console.log(`DKG API: ${graphBuilderConfig.dkgApiUrl}`);
   console.log(`Context graph: ${graphBuilderConfig.dkgContextGraphId}`);
-  console.log(`Publish mode: ${alsoPublishVm ? 'VM+WM' : 'WM-only'}`);
+  console.log(`Publish mode: WM-only (promotion runs separately)`);
   console.log(`IP-NFTs table: ${graphBuilderConfig.ipnftsTable}`);
   console.log(`Labs table: ${LABS_TABLE}`);
 
@@ -323,7 +319,6 @@ async function main() {
     const labResults = await publishLabs({
       contextGraphId: graphBuilderConfig.dkgContextGraphId,
       eventsClient,
-      alsoPublishVm,
     });
     const labFailed = summarizePublish('Labs', labResults);
 
@@ -349,7 +344,6 @@ async function main() {
       ],
       volatileColumns: ['timestamp', 'enriched_data_hash'],
       eventsClient,
-      alsoPublishVm,
     });
     const ipnftFailed = summarizePublish('IP-NFTs', ipnftResults);
 

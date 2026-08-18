@@ -4,7 +4,7 @@ import { insertEvent } from '../discovery/db.js';
 import { EventType } from '../events/types.js';
 import type { DkgQuad } from './quads.js';
 
-export type KaAction = 'created' | 'updated' | 'unchanged' | 'error';
+export type KaAction = 'created' | 'updated' | 'unchanged' | 'discarded' | 'error';
 
 export interface KaVersionResult {
   ual: string | null;
@@ -33,14 +33,22 @@ export interface DkgVersionClient {
   publish(
     contextGraphId: string,
     name: string,
-    quads: DkgQuad[],
-    alsoPublishVm?: boolean
+    quads: DkgQuad[]
   ): Promise<{ ual: string | null; status?: string; recovered?: boolean }>;
   update(
     contextGraphId: string,
     name: string,
-    quads: DkgQuad[],
-    alsoPublishVm?: boolean
+    quads: DkgQuad[]
+  ): Promise<{ ual: string | null; status?: string; recovered?: boolean }>;
+  discard(contextGraphId: string, name: string): Promise<void>;
+  promoteToVm(
+    contextGraphId: string,
+    name: string
+  ): Promise<{ ual: string | null; status?: string; recovered?: boolean }>;
+  updateVm(
+    contextGraphId: string,
+    name: string,
+    quads: DkgQuad[]
   ): Promise<{ ual: string | null; status?: string; recovered?: boolean }>;
   waitForUal(
     contextGraphId: string,
@@ -52,7 +60,7 @@ export interface DkgVersionClient {
 export interface KaEventRecord {
   contextGraphId: string;
   kaName: string;
-  action: 'created' | 'updated';
+  action: 'created' | 'updated' | 'discarded';
   ual: string | null;
   quadsHash: string;
   status?: string;
@@ -125,18 +133,17 @@ async function resolveUal(
 }
 
 /**
- * Hash-first create/update/skip.
+ * Hash-first write to working memory only.
  * If lastPublishedHash matches quadsHash, returns unchanged with no DKG calls.
- * When publish/update succeeds without a UAL (common for WM-only), polls until a UAL appears.
+ * When publish/update succeeds without a UAL, polls until a UAL appears.
  */
-export async function publishOrUpdateRow(
+export async function writeWorkingMemory(
   apiClient: DkgVersionClient,
   contextGraphId: string,
   kaName: string,
   quads: DkgQuad[],
   quadsHash: string,
-  lastPublishedHash: string | null,
-  alsoPublishVm = true
+  lastPublishedHash: string | null
 ): Promise<KaVersionResult> {
   if (lastPublishedHash && lastPublishedHash === quadsHash) {
     return { ual: null, action: 'unchanged' };
@@ -145,7 +152,7 @@ export async function publishOrUpdateRow(
   try {
     const exists = await kaExists(apiClient, contextGraphId, kaName);
     if (!exists) {
-      const published = await apiClient.publish(contextGraphId, kaName, quads, alsoPublishVm);
+      const published = await apiClient.publish(contextGraphId, kaName, quads);
       const ual = await resolveUal(apiClient, contextGraphId, kaName, published.ual);
       if (!ual) {
         return {
@@ -158,7 +165,7 @@ export async function publishOrUpdateRow(
       return { ual, status: published.status, action: 'created', recovered: published.recovered };
     }
 
-    const updated = await apiClient.update(contextGraphId, kaName, quads, alsoPublishVm);
+    const updated = await apiClient.update(contextGraphId, kaName, quads);
     const ual = await resolveUal(apiClient, contextGraphId, kaName, updated.ual);
     if (!ual) {
       return {
@@ -178,13 +185,64 @@ export async function publishOrUpdateRow(
   }
 }
 
-/** Record a successful create/update in the events audit log. */
+/** Promote or discard a working-memory KA based on the VM snapshot comparison. */
+export async function promoteOrDiscard(
+  apiClient: DkgVersionClient,
+  contextGraphId: string,
+  kaName: string,
+  quads: DkgQuad[],
+  vmHash: string | null,
+  wmHash: string
+): Promise<KaVersionResult> {
+  try {
+    if (vmHash === null) {
+      const promoted = await apiClient.promoteToVm(contextGraphId, kaName);
+      const ual = await resolveUal(apiClient, contextGraphId, kaName, promoted.ual);
+      return {
+        ual,
+        status: promoted.status,
+        action: promoted.ual ? 'created' : 'error',
+        error: promoted.ual ? undefined : `DKG promote succeeded but UAL was not available for ${kaName}`,
+        recovered: promoted.recovered,
+      };
+    }
+
+    if (vmHash === wmHash) {
+      await apiClient.discard(contextGraphId, kaName);
+      return { ual: null, action: 'discarded' };
+    }
+
+    const updated = await apiClient.updateVm(contextGraphId, kaName, quads);
+    const ual = await resolveUal(apiClient, contextGraphId, kaName, updated.ual);
+    return {
+      ual,
+      status: updated.status,
+      action: updated.ual ? 'updated' : 'error',
+      error: updated.ual ? undefined : `DKG VM update succeeded but UAL was not available for ${kaName}`,
+      recovered: updated.recovered,
+    };
+  } catch (e) {
+    return {
+      ual: null,
+      action: 'error',
+      error: e instanceof Error ? e.message : String(e),
+    };
+  }
+}
+
+/** Record a successful create/update/discard in the events audit log. */
 export async function recordKaEvent(
   client: pg.PoolClient,
   record: KaEventRecord
 ): Promise<number> {
-  const type =
-    record.action === 'created' ? EventType.KA_PUBLISHED : EventType.KA_UPDATED;
+  let type: string;
+  if (record.action === 'created') {
+    type = EventType.KA_PUBLISHED;
+  } else if (record.action === 'updated') {
+    type = EventType.KA_UPDATED;
+  } else {
+    type = EventType.KA_DISCARDED;
+  }
   return insertEvent(client, {
     type,
     root: record.contextGraphId,

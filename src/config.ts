@@ -57,6 +57,7 @@ export type DiscoveryConfig = {
   postgresUrl: string;
   eventsPostgresUrl: string;
   rpcUrl: string;
+  rpcFallbackUrl: string;
   cloudflareAccountId: string;
   cloudflareApiToken: string;
   d1DatabaseId: string;
@@ -81,6 +82,7 @@ export const discoveryConfig: DiscoveryConfig = {
     'postgresql://postgres:postgres@localhost:5432/molecule'
   ),
   rpcUrl: envStr('IPNFT_RPC_URL', 'https://ethereum-rpc.publicnode.com'),
+  rpcFallbackUrl: envStr('IPNFT_RPC_FALLBACK_URL', 'https://1rpc.io/eth'),
   cloudflareAccountId: envStr('CLOUDFLARE_ACCOUNT_ID', ''),
   cloudflareApiToken: envStr('CLOUDFLARE_API_TOKEN', ''),
   d1DatabaseId: envStr('D1_DATABASE_ID', '5a4bdc97-30b5-41ee-9f50-040aef72d5aa'),
@@ -113,12 +115,12 @@ export type GraphBuilderConfig = {
   dkgApiUrl: string;
   dkgAuthTokenPath: string;
   dkgContextGraphId: string;
-  /** Publish KAs to VM (validated/on-chain memory) in addition to WM. Default false = WM-only. */
-  publishVm: boolean;
   /** Max time to poll for a UAL after a WM-only create/update (ms). */
   ualWaitMs: number;
   /** Initial poll interval for UAL recovery (ms); doubles each attempt up to 5s. */
   ualPollIntervalMs: number;
+  /** Concurrency for the WM -> VM promotion/dedup step. */
+  curationPromoteConcurrency: number;
   orgsTable: string;
   orgsAnchorColumn: string;
   orgsNamespace: string;
@@ -132,6 +134,9 @@ export type GraphBuilderConfig = {
   ipnftsOrgLinkColumn: string;
   ipnftsOrgLinkPredicate: string;
   ipnftsOrgLinkNamespace: string;
+  snapshotApiPort: number;
+  snapshotApiHost: string;
+  snapshotAgentAddress: string;
 };
 
 export const graphBuilderConfig: GraphBuilderConfig = {
@@ -146,9 +151,9 @@ export const graphBuilderConfig: GraphBuilderConfig = {
     'GRAPH_BUILDER_DKG_CONTEXT_GRAPH_ID',
     'did:dkg:agent:0x138f4c7f2b5f8afd15d9c16aa24aee859cd88a03'
   ),
-  publishVm: envBool('GRAPH_BUILDER_DKG_PUBLISH_VM', true),
   ualWaitMs: envInt('GRAPH_BUILDER_DKG_UAL_WAIT_MS', 30000),
   ualPollIntervalMs: envInt('GRAPH_BUILDER_DKG_UAL_POLL_INTERVAL_MS', 500),
+  curationPromoteConcurrency: envInt('CURATION_PROMOTE_CONCURRENCY', 4),
   orgsTable: envStr('GRAPH_BUILDER_ORGS_TABLE', 'orgs'),
   orgsAnchorColumn: envStr('GRAPH_BUILDER_ORGS_ANCHOR_COLUMN', 'org_id'),
   orgsNamespace: envStr('GRAPH_BUILDER_ORGS_NAMESPACE', 'https://descai.org/ontology/org'),
@@ -177,4 +182,7 @@ export const graphBuilderConfig: GraphBuilderConfig = {
     'GRAPH_BUILDER_IPNFTS_ORG_LINK_NAMESPACE',
     'https://descai.org/ontology/org'
   ),
+  snapshotApiPort: envInt('SNAPSHOT_API_PORT', 9210),
+  snapshotApiHost: envStr('SNAPSHOT_API_HOST', '127.0.0.1'),
+  snapshotAgentAddress: envStr('SNAPSHOT_AGENT_ADDRESS', ''),
 };

@@ -5,6 +5,7 @@ This folder documents the data pipelines in the `@descai/plugin-molecule` packag
 - [Discovery Pipeline](./discovery.md) — ingests IP-NFT data from Molecule and archives it.
 - [Graph Builder Pipeline](./graph-builder.md) — orgs, labs, IP-NFTs → DKG Knowledge Assets.
 - [Files Pipeline](./files.md) — dataroom files → file-name KAs with content-hash literals.
+- [Graph Snapshot API](./graph-snapshot.md) — read-only HTTP snapshot of the DKG context graph (building block for the curation loop).
 
 ## High-level architecture
 
@@ -86,7 +87,7 @@ Populates the `discoveries` table and uploads a snapshot to D1.
 node scripts/graph-builder.mjs
 ```
 
-Builds the `orgs` table and publishes/updates org KAs. Version-aware: unchanged orgs are skipped. Publishes to **validated memory + working memory** by default; use `--wm-only` or set `GRAPH_BUILDER_DKG_PUBLISH_VM=false` to publish to working memory only.
+Builds the `orgs` table and publishes/updates org KAs to **working memory only**. Version-aware: unchanged orgs are skipped. VM promotion runs separately via `scripts/promote-wm-to-vm.mjs`.
 
 ### 3. Labs + IP-NFTs
 
@@ -95,7 +96,7 @@ node scripts/build-ipnfts-and-labs.mjs
 # or: npm run build-graph
 ```
 
-Single merged orchestrator (replaces the old separate `labs.mjs` / `add-ipnfts.mjs` scripts). Publishes to VM+WM by default; use `--wm-only` for WM-only:
+Single merged orchestrator (replaces the old separate `labs.mjs` / `add-ipnfts.mjs` scripts). Publishes lab and IP-NFT KAs to **working memory only**; VM promotion runs separately via `scripts/promote-wm-to-vm.mjs`:
 
 1. Bootstrap `ipnfts` from discoveries.
 2. Fetch labs, resolve `ipnft_name`, write `labs`.
@@ -107,14 +108,13 @@ Single merged orchestrator (replaces the old separate `labs.mjs` / `add-ipnfts.m
 ```bash
 node scripts/add-files.mjs
 # or: npm run add-files
-node scripts/add-files.mjs --wm-only
 ```
 
-Fetches dataroom files for every lab, downloads bytes to `plugin-molecule/files/` (cache only), stores rows keyed by file name with content-hash literals, and publishes file KAs. Temporary download URLs and local disk paths are never stored in the graph. Lab-represented IP-NFTs get a single `lab_ipnft` edge. See [files.md](./files.md). VM+WM by default; `--wm-only` publishes to working memory only.
+Fetches dataroom files for every lab, downloads bytes to `plugin-molecule/files/` (cache only), stores rows keyed by file name with content-hash literals, and publishes file KAs to **working memory only**. Temporary download URLs and local disk paths are never stored in the graph. Lab-represented IP-NFTs get a single `lab_ipnft` edge. See [files.md](./files.md). VM promotion runs separately via `scripts/promote-wm-to-vm.mjs`.
 
 ## Scheduled pipeline service
 
-For agents that need the full pipeline to run continuously, `src/services/MoleculePipelineService.ts` provides an ElizaOS-compatible service (`serviceType: 'molecule-pipeline'`) that runs the four scripts in order — discovery, orgs, labs/IP-NFTs, files — and publishes to VM+WM. It runs an initial pass on startup, then schedules subsequent runs every `MOLECULE_PIPELINE_INTERVAL_MS` (default `86400000`, i.e. 24 hours).
+For agents that need the full pipeline to run continuously, `src/services/MoleculePipelineService.ts` provides an ElizaOS-compatible service (`serviceType: 'molecule-pipeline'`) that runs the five scripts in order — discovery, orgs, labs/IP-NFTs, files, and the WM -> VM promoter — so builders write to working memory and the promoter handles verifiable memory dedup. It runs an initial pass on startup, then schedules subsequent runs every `MOLECULE_PIPELINE_INTERVAL_MS` (default `86400000`, i.e. 24 hours).
 
 The service is not registered in the plugin's `services` array by default; import it from the services barrel (`src/services/index.ts` for source builds, `dist/services/index.js` for published builds) and register it when wiring the agent. Note that the current `package.json` does not expose a `./services` export, so consuming code may need a relative import or a package export update.
 
@@ -137,7 +137,7 @@ Each script is spawned as a child process with its own environment, so the same 
 
 ## Configuration
 
-All configuration is centralized in `src/config.ts` and overridden through environment variables in `.env`. See the Configuration sections in [discovery.md](./discovery.md) and [graph-builder.md](./graph-builder.md). The publish toggle is `GRAPH_BUILDER_DKG_PUBLISH_VM` (default `true`), with per-run overrides via `--publish-vm` and `--wm-only`. UAL recovery wait/poll intervals are `GRAPH_BUILDER_DKG_UAL_WAIT_MS` and `GRAPH_BUILDER_DKG_UAL_POLL_INTERVAL_MS`.
+All configuration is centralized in `src/config.ts` and overridden through environment variables in `.env`. See the Configuration sections in [discovery.md](./discovery.md) and [graph-builder.md](./graph-builder.md). Promotion concurrency is `CURATION_PROMOTE_CONCURRENCY` (default `4`). UAL recovery wait/poll intervals are `GRAPH_BUILDER_DKG_UAL_WAIT_MS` and `GRAPH_BUILDER_DKG_UAL_POLL_INTERVAL_MS`.
 
 ## Common scripts
 
@@ -146,7 +146,8 @@ All configuration is centralized in `src/config.ts` and overridden through envir
 | `scripts/discover.mjs` | Run discovery + D1 upload + event logging |
 | `scripts/graph-builder.mjs` | Build `orgs` table and publish/update org KAs |
 | `scripts/build-ipnfts-and-labs.mjs` | Build `ipnfts` + `labs`, re-link, publish both |
-| `scripts/add-files.mjs` | Fetch dataroom files, hash, publish file KAs |
+| `scripts/add-files.mjs` | Fetch dataroom files, hash, publish file KAs to WM |
+| `scripts/promote-wm-to-vm.mjs` | Snapshot-based dedup + promotion of WM KAs to VM |
 | `backfill-ka-events.mjs` (repo root) | Seed the `events` table with current hashes without touching DKG |
 
 ## Backfilling events

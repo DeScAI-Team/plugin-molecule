@@ -16,7 +16,7 @@ import {
 import {
   getLatestPublishedHash,
   hashQuads,
-  publishOrUpdateRow,
+  writeWorkingMemory,
   recordKaEvent,
 } from './versioning.js';
 
@@ -583,11 +583,10 @@ function readDkgAuthToken(tokenPath: string): string | null {
   return null;
 }
 
-/** Publish each files row as its own KA via the DKG daemon API. */
+/** Publish each files row as its own KA to working memory via the DKG daemon API. */
 export async function publishFiles(options?: {
   contextGraphId?: string;
   eventsClient?: pg.PoolClient;
-  alsoPublishVm?: boolean;
 }): Promise<PublishResult[]> {
   const token =
     readDkgAuthToken(resolveAuthTokenPath(graphBuilderConfig.dkgAuthTokenPath)) ?? '';
@@ -609,7 +608,6 @@ export async function publishFiles(options?: {
 
   const api = new DaemonApiClient(graphBuilderConfig.dkgApiUrl, token);
   const contextGraphId = options?.contextGraphId ?? graphBuilderConfig.dkgContextGraphId;
-  const alsoPublishVm = options?.alsoPublishVm ?? graphBuilderConfig.publishVm;
   const results: PublishResult[] = [];
 
   for (const row of rows) {
@@ -646,14 +644,13 @@ export async function publishFiles(options?: {
         continue;
       }
 
-      const versioned = await publishOrUpdateRow(
+      const versioned = await writeWorkingMemory(
         api,
         contextGraphId,
         name,
         quads,
         quadsHash,
-        lastPublishedHash,
-        alsoPublishVm
+        lastPublishedHash
       );
 
       if (

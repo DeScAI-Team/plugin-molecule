@@ -75,7 +75,7 @@ Required values:
 
 The Postgres databases can be the same database or separate; the plugin uses different table names. The example defaults assume `postgres` user on `localhost:5432`.
 
-Optional overrides: `IPNFT_RPC_URL`, `IPFS_GATEWAYS`, `MOLECULE_PIPELINE_INTERVAL_MS`.
+Optional overrides: `IPNFT_RPC_URL`, `IPNFT_RPC_FALLBACK_URL`, `IPFS_GATEWAYS`, `MOLECULE_PIPELINE_INTERVAL_MS`.
 
 ### 5. Register the plugin
 
@@ -142,7 +142,7 @@ Required variables:
 - `EVENTS_DB` — Postgres database for DKG versioning events
 - `GRAPH_BUILDER_DKG_CONTEXT_GRAPH_ID` — DKG context graph ID
 
-Optional: `IPNFT_RPC_URL`, `IPFS_GATEWAYS`, `MOLECULE_PIPELINE_INTERVAL_MS`, `MOLECULE_NODE_PATH`, `MOLECULE_SCRIPTS_DIR`.
+Optional: `IPNFT_RPC_URL`, `IPNFT_RPC_FALLBACK_URL`, `IPFS_GATEWAYS`, `MOLECULE_PIPELINE_INTERVAL_MS`, `MOLECULE_NODE_PATH`, `MOLECULE_SCRIPTS_DIR`.
 
 ### 2. Build the plugin
 
@@ -185,6 +185,7 @@ Detailed docs for each pipeline stage live in `docs/`:
 | `GRAPH_BUILDER_POSTGRES_URL` | yes | Postgres database for `orgs`, `labs`, `ipnfts`, `files` |
 | `GRAPH_BUILDER_DKG_CONTEXT_GRAPH_ID` | yes | DKG context graph ID |
 | `IPNFT_RPC_URL` | no | EVM RPC endpoint (default: publicnode Ethereum) |
+| `IPNFT_RPC_FALLBACK_URL` | no | Fallback EVM RPC (default: 1rpc.io) |
 | `IPFS_GATEWAYS` | no | Comma-separated gateway URLs (default: `https://ipfs.io/ipfs/,https://gateway.pinata.cloud/ipfs/`) |
 | `MOLECULE_PIPELINE_INTERVAL_MS` | no | Scheduled pipeline interval (default: 24 hours) |
 | `MOLECULE_NODE_PATH` | no | Node binary used by the pipeline service (default: `node`) |

@@ -23,17 +23,13 @@ import {
   publishTable,
 } from '../dist/lib/graph-builder/index.js';
 
-const alsoPublishVm = process.argv.includes('--publish-vm') ? true
-  : process.argv.includes('--wm-only') ? false
-  : graphBuilderConfig.publishVm;
-
 async function main() {
   console.log(`Discovery DB: ${discoveryConfig.postgresUrl}`);
   console.log(`Graph-builder DB: ${graphBuilderConfig.postgresUrl}`);
   console.log(`Events DB: ${discoveryConfig.eventsPostgresUrl}`);
   console.log(`DKG API: ${graphBuilderConfig.dkgApiUrl}`);
   console.log(`Context graph: ${graphBuilderConfig.dkgContextGraphId}`);
-  console.log(`Publish mode: ${alsoPublishVm ? 'VM+WM' : 'WM-only'}`);
+  console.log(`Publish mode: WM-only (promotion runs separately)`);
 
   const discoveryPool = getDiscoveryPool();
   const builderPool = getPool();
@@ -91,7 +87,6 @@ async function main() {
       platformAnchor: graphBuilderConfig.orgsPlatformAnchor,
       platformPredicate: graphBuilderConfig.orgsPlatformPredicate,
       eventsClient,
-      alsoPublishVm,
     });
 
     const created = results.filter((r) => r.action === 'created');

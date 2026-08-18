@@ -22,13 +22,18 @@ Edge direction follows the child→parent convention used in the actual quads (`
 
 ## Entry points / run order
 
+Builders now write to **working memory only**. Promotion to verifiable memory happens in a separate, snapshot-based dedup step.
+
 ```bash
 cd plugin-molecule
 node scripts/discover.mjs                 # populate discoveries
-node scripts/graph-builder.mjs            # orgs table + org KAs (VM+WM by default)
-node scripts/build-ipnfts-and-labs.mjs    # ipnfts + labs tables + KAs (VM+WM by default)
-node scripts/add-files.mjs                # files table + file KAs (VM+WM by default)
+node scripts/graph-builder.mjs            # orgs table + org KAs (WM only)
+node scripts/build-ipnfts-and-labs.mjs    # ipnfts + labs tables + KAs (WM only)
+node scripts/add-files.mjs                # files table + file KAs (WM only)
+node scripts/promote-wm-to-vm.mjs         # promote/discard/update against VM snapshot
 ```
+
+`MoleculePipelineService` runs all five steps in order.
 
 ### `scripts/graph-builder.mjs`
 
@@ -105,24 +110,25 @@ N-Quads builder. Converts a Postgres table row into RDF-style quads for DKG publ
 
 ### `src/lib/graph-builder/versioning.ts`
 
-Hash-based versioning and event tracking. Prevents unnecessary DKG updates when data has not meaningfully changed.
+Hash-based versioning and event tracking. Prevents unnecessary DKG writes when data has not meaningfully changed.
 
 - `hashQuads()` — deterministic SHA-256 of the quad set, excluding volatile predicates.
-- `publishOrUpdateRow()` — hash-first create/update/skip.
-- `recordKaEvent()` — writes `ka_published` / `ka_updated` with the quad hash and UAL.
+- `writeWorkingMemory()` — hash-first create/update in working memory only.
+- `promoteOrDiscard()` — compares a WM KA to the VM snapshot and promotes, updates, or discards it.
+- `recordKaEvent()` — writes `ka_published` / `ka_updated` / `ka_discarded` with the quad hash and UAL.
 
 ### `src/lib/graph-builder/dkg-publish.ts`
 
 DKG daemon API client and table-agnostic publisher.
 
-- `DaemonApiClient` — publish / update / status / discard / `waitForUal` against the local DKG HTTP API.
-- `publishTable()` — loops over table rows, builds quads, decides create/update/skip, records events.
+- `DaemonApiClient` — low-level primitives: publish / update / status / discard / `promoteToVm` / `updateVm` / `waitForUal` against the local DKG HTTP API. `promoteToVm` retries transient chain-RPC errors (429 / getBlock) with exponential backoff.
+- `publishTable()` — loops over table rows, builds quads, decides create/update/skip, records events to WM only.
 - `publishOrgs()` — convenience wrapper for the configured `orgs` table.
-- WM-only publishes that return `201` without a UAL are treated as success; `publishOrUpdateRow` then polls `getStatus` (via `waitForUal`) until `ual`/`reservedUal` appears or the wait timeout expires.
+- WM publishes that return `201` without a UAL are treated as success; `writeWorkingMemory` then polls `getStatus` (via `waitForUal`) until `ual`/`reservedUal` appears or the wait timeout expires.
 
 #### Promotion recovery (`KaIdAlreadyMinted`)
 
-If the DKG daemon loses on-chain provenance for a KA, a subsequent `vm/publish` can return `KaIdAlreadyMinted` even though the daemon still reports the KA as `swm-shared`. `DaemonApiClient.publish` and `DaemonApiClient.update` detect this response, recover the existing UAL from the daemon status, and return it to the caller. The plugin records the event with the daemon’s actual status and the recovered UAL, so future runs with unchanged data skip the row instead of retrying the mint.
+If the DKG daemon loses on-chain provenance for a KA, a subsequent `vm/publish` can return `KaIdAlreadyMinted` even though the daemon still reports the KA as `swm-shared`. `DaemonApiClient.promoteToVm` and `DaemonApiClient.updateVm` detect this response, recover the existing UAL from the daemon status, and return it to the caller. The plugin records the event with the daemon’s actual status and the recovered UAL, so future runs with unchanged data skip the row instead of retrying the mint.
 
 A warning is printed for every recovery so the daemon state remains visible:
 
@@ -149,9 +155,10 @@ Graph-builder config lives in `src/config.ts` and is loaded from `.env`:
 | `GRAPH_BUILDER_DKG_API_URL` | `http://127.0.0.1:9200` | DKG daemon API |
 | `GRAPH_BUILDER_DKG_AUTH_TOKEN_PATH` | `~/.dkg/auth.token` | Auth token file |
 | `GRAPH_BUILDER_DKG_CONTEXT_GRAPH_ID` | `did:dkg:agent:0x138f4c7f2b5f8afd15d9c16aa24aee859cd88a03` | Target context graph; usually overridden in `.env` |
-| `GRAPH_BUILDER_DKG_PUBLISH_VM` | `true` | Publish KAs to validated (on-chain) memory in addition to working memory |
 | `GRAPH_BUILDER_DKG_UAL_WAIT_MS` | `30000` | Max time to poll for a UAL after WM-only create/update |
 | `GRAPH_BUILDER_DKG_UAL_POLL_INTERVAL_MS` | `500` | Initial UAL poll interval (doubles each attempt, capped at 5s) |
+| `CURATION_PROMOTE_CONCURRENCY` | `4` | Max concurrent WM -> VM promotion/discard calls |
+| `SNAPSHOT_AGENT_ADDRESS` | `''` | Default agent address for working-memory snapshot queries |
 | `GRAPH_BUILDER_ORGS_TABLE` | `orgs` | Source table for org KAs |
 | `GRAPH_BUILDER_ORGS_ANCHOR_COLUMN` | `org_id` | Column used as KA subject |
 | `GRAPH_BUILDER_ORGS_NAMESPACE` | `https://descai.org/ontology/org` | Subject URI namespace |
@@ -172,28 +179,32 @@ Labs and files use fixed namespaces in code:
 - Labs: `https://descai.org/ontology/lab`
 - Files: `https://descai.org/ontology/file`
 
-All scripts accept two CLI flags to override the publish setting for a single run:
-
-- `--publish-vm` — force VM+WM publishing even if `GRAPH_BUILDER_DKG_PUBLISH_VM=false`.
-- `--wm-only` — force WM-only publishing even if `GRAPH_BUILDER_DKG_PUBLISH_VM=true`.
+The builder scripts are WM-only; VM promotion is handled by `scripts/promote-wm-to-vm.mjs`:
 
 ```bash
-node scripts/graph-builder.mjs              # VM+WM (default)
-node scripts/graph-builder.mjs --wm-only    # working memory only
-node scripts/build-ipnfts-and-labs.mjs --wm-only  # force WM-only
+node scripts/graph-builder.mjs              # working memory only
+node scripts/build-ipnfts-and-labs.mjs      # working memory only
+node scripts/add-files.mjs                  # working memory only
+node scripts/promote-wm-to-vm.mjs          # snapshot-based dedup + VM promotion
 ```
 
 ## Hashing and cost guard
 
 `publishTable` / `publishFiles` compute a **stable hash** of the quads before talking to DKG. Volatile columns (`timestamp`, etc.) are excluded.
 
-Flow per row:
+Flow per row (WM-only):
 
 1. Build quads from the row.
 2. Compute `quadsHash` ignoring volatile predicates.
 3. Look up the last published hash from `events`.
 4. If the hashes match, mark `unchanged` and skip.
-5. Otherwise create or update on DKG and record an event.
+5. Otherwise create or update in **working memory** and record an event.
+
+After the builders run, `scripts/promote-wm-to-vm.mjs` builds WM and VM snapshots, hashes each KA, and decides:
+
+- **VM missing** → promote (share + vm/publish).
+- **VM hash differs** → update VM (pull-from + write + finalize + share + vm/publish).
+- **VM hash matches** → discard the WM draft (duplicate).
 
 A weekly run with no new data makes **zero DKG calls** and spends **zero gas**.
 

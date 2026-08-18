@@ -74,6 +74,7 @@ GraphQL client for the Molecule API.
 On-chain data fetcher. Builds `eth_call` payloads against the IP-NFT contract and decodes the ABI responses.
 
 - `fetchOnChainForId()` — returns owner, tokenURI, symbol, isPoi, reservations, and getApproved for a token ID.
+- Tries `IPNFT_RPC_URL` first, then `IPNFT_RPC_FALLBACK_URL` on 429/timeout, with exponential backoff via `withRetry()`.
 - Individual query functions: `queryOwnerOf`, `queryTokenURI`, `querySymbol`, `queryIsPoi`, `queryReservations`, `queryGetApproved`.
 
 ### `src/lib/discovery/ipfs.ts`
@@ -125,7 +126,8 @@ Discovery config lives in `src/config.ts` and is loaded from `.env`:
 | `MOLECULE_API_KEY` | (required) | Molecule GraphQL API key |
 | `DISCOVERY_POSTGRES_URL` | `postgresql://postgres:postgres@localhost:5432/molecule` | Main discovery DB |
 | `EVENTS_DB` | same as above | Events/audit DB |
-| `IPNFT_RPC_URL` | `https://ethereum-rpc.publicnode.com` | EVM RPC endpoint |
+| `IPNFT_RPC_URL` | `https://ethereum-rpc.publicnode.com` | Primary EVM RPC endpoint |
+| `IPNFT_RPC_FALLBACK_URL` | `https://1rpc.io/eth` | Fallback EVM RPC used on 429 / timeout |
 | `IPFS_GATEWAYS` | `https://ipfs.io/ipfs/,https://gateway.pinata.cloud/ipfs/` | Comma-separated gateway base URLs; must include the `/ipfs/` path so the CID can be appended directly |
 | `DISCOVERY_BATCH_SIZE` | `10` | Parallel batch size |
 | `DISCOVERY_RPC_TIMEOUT_MS` | `10000` | RPC timeout |

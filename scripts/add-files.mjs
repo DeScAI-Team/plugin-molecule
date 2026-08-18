@@ -31,10 +31,6 @@ import {
   publishFiles,
 } from '../dist/lib/graph-builder/files.js';
 
-const alsoPublishVm = process.argv.includes('--publish-vm') ? true
-  : process.argv.includes('--wm-only') ? false
-  : graphBuilderConfig.publishVm;
-
 function summarizePublish(label, results) {
   const created = results.filter((r) => r.action === 'created');
   const updated = results.filter((r) => r.action === 'updated');
@@ -67,7 +63,7 @@ async function main() {
   console.log(`Events DB: ${discoveryConfig.eventsPostgresUrl}`);
   console.log(`DKG API: ${graphBuilderConfig.dkgApiUrl}`);
   console.log(`Context graph: ${graphBuilderConfig.dkgContextGraphId}`);
-  console.log(`Publish mode: ${alsoPublishVm ? 'VM+WM' : 'WM-only'}`);
+  console.log(`Publish mode: WM-only (promotion runs separately)`);
   console.log(`Files table: ${FILES_TABLE}`);
   console.log(`Local files dir: ${FILES_DIR}`);
 
@@ -155,7 +151,6 @@ async function main() {
     const results = await publishFiles({
       contextGraphId: graphBuilderConfig.dkgContextGraphId,
       eventsClient,
-      alsoPublishVm,
     });
     const failCount = summarizePublish('Files', results);
     process.exitCode = failCount ? 1 : 0;

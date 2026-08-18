@@ -19,19 +19,16 @@ The files pipeline pulls Molecule dataroom file metadata for every lab (and link
 ```bash
 cd plugin-molecule
 node scripts/discover.mjs
-node scripts/graph-builder.mjs          # VM+WM by default
-node scripts/build-ipnfts-and-labs.mjs  # VM+WM by default
-node scripts/add-files.mjs              # VM+WM by default
+node scripts/graph-builder.mjs          # WM-only
+node scripts/build-ipnfts-and-labs.mjs  # WM-only
+node scripts/add-files.mjs              # WM-only
+node scripts/promote-wm-to-vm.mjs       # VM promotion via snapshot dedup
 # or: npm run add-files
 ```
 
 `add-files.mjs` requires the `labs` table (and preferably `ipnfts`) to already exist.
 
-By default all scripts publish to **validated memory + working memory**. To publish to working memory only, set `GRAPH_BUILDER_DKG_PUBLISH_VM=false` in `.env` or pass `--wm-only`:
-
-```bash
-node scripts/add-files.mjs --wm-only
-```
+All builder scripts write to **working memory only**. VM promotion runs separately via `scripts/promote-wm-to-vm.mjs`.
 
 ## Entry point
 
@@ -55,7 +52,7 @@ ensure/truncate/insert files table
 publishFiles()  — hash-first create/update/skip via DKG daemon API
 ```
 
-For continuous operation, `MoleculePipelineService` runs this script (and the other three pipeline scripts) on a schedule. See [README.md](./README.md).
+For continuous operation, `MoleculePipelineService` runs this script (and the other four pipeline scripts, including the WM -> VM promoter) on a schedule. See [README.md](./README.md).
 
 ## Lib file
 
@@ -70,7 +67,7 @@ All file-specific logic lives here:
 | `processFiles(client, sources)` | Fan-out fetch+hash+dedupe across labs |
 | `ensureFilesTable` / `truncateFilesTable` / `insertFiles` | Postgres DDL + insert |
 | `buildFileQuads(row)` | Literals + URI edges (lab_ipnft / ipnft / lab) |
-| `publishFiles(options)` | Versioned DKG publish (reuses `publishOrUpdateRow`) |
+| `publishFiles(options)` | Versioned DKG publish to WM only (reuses `writeWorkingMemory`) |
 | `loadFileSources(client)` | Read lab rows joined with ipnfts |
 | `toFilePathAnchor(path)` | Sanitize dataroom path → KA file name |
 
