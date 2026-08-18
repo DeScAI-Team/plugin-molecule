@@ -14,11 +14,12 @@ import {
   type PublishResult,
 } from './dkg-publish.js';
 import {
-  getLatestPublishedHash,
   hashQuads,
-  writeWorkingMemory,
+  syncKaFromSnapshot,
   recordKaEvent,
+  VOLATILE_COLUMNS_BY_KA_TYPE,
 } from './versioning.js';
+import { loadGraphKaIndex } from '../graph-snapshot/ka-index.js';
 
 export const FILES_TABLE = 'files';
 export const FILES_NAMESPACE = 'https://descai.org/ontology/file';
@@ -608,6 +609,11 @@ export async function publishFiles(options?: {
 
   const api = new DaemonApiClient(graphBuilderConfig.dkgApiUrl, token);
   const contextGraphId = options?.contextGraphId ?? graphBuilderConfig.dkgContextGraphId;
+  const graphIndex = await loadGraphKaIndex({
+    contextGraphId,
+    types: ['file'],
+    includeFiles: true,
+  });
   const results: PublishResult[] = [];
 
   for (const row of rows) {
@@ -625,32 +631,18 @@ export async function publishFiles(options?: {
       }
 
       const name = `file-${filePath}`;
-      const quadsHash = hashQuads(quads, FILES_PREDICATE_BASE, [
-        'timestamp',
-        'source_ipnft_ids',
-      ]);
-
-      let lastPublishedHash: string | null = null;
-      if (options?.eventsClient) {
-        lastPublishedHash = await getLatestPublishedHash(
-          options.eventsClient,
-          contextGraphId,
-          name
-        );
-      }
-
-      if (lastPublishedHash && lastPublishedHash === quadsHash) {
-        results.push({ rowId: filePath, ual: null, action: 'unchanged' });
-        continue;
-      }
-
-      const versioned = await writeWorkingMemory(
+      const quadsHash = hashQuads(
+        quads,
+        FILES_PREDICATE_BASE,
+        VOLATILE_COLUMNS_BY_KA_TYPE.File
+      );
+      const versioned = await syncKaFromSnapshot(
         api,
         contextGraphId,
         name,
         quads,
         quadsHash,
-        lastPublishedHash
+        graphIndex.get(name)
       );
 
       if (

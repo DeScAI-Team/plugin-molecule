@@ -87,7 +87,7 @@ Populates the `discoveries` table and uploads a snapshot to D1.
 node scripts/graph-builder.mjs
 ```
 
-Builds the `orgs` table and publishes/updates org KAs to **working memory only**. Version-aware: unchanged orgs are skipped. VM promotion runs separately via `scripts/promote-wm-to-vm.mjs`.
+Builds the `orgs` table and snapshot-gates org KAs: skip if the graph already has the same content, create if missing, update if changed.
 
 ### 3. Labs + IP-NFTs
 
@@ -96,7 +96,7 @@ node scripts/build-ipnfts-and-labs.mjs
 # or: npm run build-graph
 ```
 
-Single merged orchestrator (replaces the old separate `labs.mjs` / `add-ipnfts.mjs` scripts). Publishes lab and IP-NFT KAs to **working memory only**; VM promotion runs separately via `scripts/promote-wm-to-vm.mjs`:
+Single merged orchestrator (replaces the old separate `labs.mjs` / `add-ipnfts.mjs` scripts). Snapshot-gates lab and IP-NFT KAs:
 
 1. Bootstrap `ipnfts` from discoveries.
 2. Fetch labs, resolve `ipnft_name`, write `labs`.
@@ -110,11 +110,11 @@ node scripts/add-files.mjs
 # or: npm run add-files
 ```
 
-Fetches dataroom files for every lab, downloads bytes to `plugin-molecule/files/` (cache only), stores rows keyed by file name with content-hash literals, and publishes file KAs to **working memory only**. Temporary download URLs and local disk paths are never stored in the graph. Lab-represented IP-NFTs get a single `lab_ipnft` edge. See [files.md](./files.md). VM promotion runs separately via `scripts/promote-wm-to-vm.mjs`.
+Fetches dataroom files for every lab, downloads bytes to `plugin-molecule/files/` (cache only), stores rows keyed by file name with content-hash literals, and snapshot-gates file KAs. Temporary download URLs and local disk paths are never stored in the graph. Lab-represented IP-NFTs get a single `lab_ipnft` edge. See [files.md](./files.md).
 
 ## Scheduled pipeline service
 
-For agents that need the full pipeline to run continuously, `src/services/MoleculePipelineService.ts` provides an ElizaOS-compatible service (`serviceType: 'molecule-pipeline'`) that runs the five scripts in order — discovery, orgs, labs/IP-NFTs, files, and the WM -> VM promoter — so builders write to working memory and the promoter handles verifiable memory dedup. It runs an initial pass on startup, then schedules subsequent runs every `MOLECULE_PIPELINE_INTERVAL_MS` (default `86400000`, i.e. 24 hours).
+For agents that need the full pipeline to run continuously, `src/services/MoleculePipelineService.ts` provides an ElizaOS-compatible service (`serviceType: 'molecule-pipeline'`) that runs the four scripts in order — discovery, orgs, labs/IP-NFTs, and files. Each publish step snapshots the context graph and only creates missing KAs or updates changed ones. It runs an initial pass on startup, then schedules subsequent runs every `MOLECULE_PIPELINE_INTERVAL_MS` (default `86400000`, i.e. 24 hours).
 
 The service is not registered in the plugin's `services` array by default; import it from the services barrel (`src/services/index.ts` for source builds, `dist/services/index.js` for published builds) and register it when wiring the agent. Note that the current `package.json` does not expose a `./services` export, so consuming code may need a relative import or a package export update.
 
@@ -128,11 +128,11 @@ Each script is spawned as a child process with its own environment, so the same 
 
 ## Key design principles
 
-- **Hash-based change detection** — discovery and graph-builder use SHA-256 hashes to avoid reprocessing unchanged data.
+- **Hash-based change detection** — discovery uses on-chain hashes; graph-builder hashes proposed KA quads against a snapshot of the context graph.
 - **Stable KA identities** — `org-<orgId>`, `lab-<shortname>`, `ipnft-<ipnft_name>`, `file-<file_path>` keep the same UAL across updates.
-- **Cost guard** — compare a stable hash of generated quads against the `events` table before making DKG calls.
-- **WM UAL recovery** — WM-only publishes may return `201` without a UAL; the shared publisher polls the DKG status API until `ual`/`reservedUal` is available (or times out).
-- **Table-agnostic publishing** — `publishTable()` covers orgs/labs/IP-NFTs; files use the same versioning primitives with multi-valued edges.
+- **Cost guard** — skip DKG writes when the snapshot already has the same content hash.
+- **WM UAL recovery** — WM publishes may return `201` without a UAL; the shared publisher polls the DKG status API until `ual`/`reservedUal` is available (or times out).
+- **Table-agnostic publishing** — `publishTable()` covers orgs/labs/IP-NFTs; files use the same snapshot-gated primitives with multi-valued edges.
 - **Audit logging** — discovery and KA publish/update operations write to the `events` table.
 
 ## Configuration
@@ -146,17 +146,10 @@ All configuration is centralized in `src/config.ts` and overridden through envir
 | `scripts/discover.mjs` | Run discovery + D1 upload + event logging |
 | `scripts/graph-builder.mjs` | Build `orgs` table and publish/update org KAs |
 | `scripts/build-ipnfts-and-labs.mjs` | Build `ipnfts` + `labs`, re-link, publish both |
-| `scripts/add-files.mjs` | Fetch dataroom files, hash, publish file KAs to WM |
-| `scripts/promote-wm-to-vm.mjs` | Snapshot-based dedup + promotion of WM KAs to VM |
+| `scripts/add-files.mjs` | Fetch dataroom files, hash, snapshot-gate file KAs |
+| `scripts/promote-wm-to-vm.mjs` | Optional leftover sweeper for WM drafts that never reached VM |
 | `backfill-ka-events.mjs` (repo root) | Seed the `events` table with current hashes without touching DKG |
 
 ## Backfilling events
 
-If you already have KAs on DKG but the `events` table is empty, the publishers will not know the hashes and will try to update everything. Run the backfill script first:
-
-```bash
-cd /mnt/provenant_data/DeScAi-v2
-node backfill-ka-events.mjs
-```
-
-This computes the stable hash for each org row and inserts a `ka_published` event. Subsequent runs correctly skip unchanged assets.
+The skip source is the graph snapshot, not `events`. The backfill script is only useful if you still want audit rows. Subsequent runs skip from VM/SWM content, even with an empty events table.

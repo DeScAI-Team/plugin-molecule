@@ -70,6 +70,36 @@ export interface KaEventRecord {
 /** Columns that are metadata-only and change every run; exclude from the stable hash. */
 export const DEFAULT_VOLATILE_COLUMNS = ['id', 'timestamp', 'jsonld'];
 
+/** Per-KA-type ignore lists. Must match snapshot hashing or skip/create/update will drift. */
+export const VOLATILE_COLUMNS_BY_KA_TYPE: Record<string, string[]> = {
+  Organization: DEFAULT_VOLATILE_COLUMNS,
+  Lab: ['timestamp', 'lab_data'],
+  IPNFT: ['timestamp', 'enriched_data_hash'],
+  File: ['timestamp', 'source_ipnft_ids'],
+  Unknown: DEFAULT_VOLATILE_COLUMNS,
+};
+
+export type GraphKaLayer = 'vm' | 'swm';
+
+export interface GraphKaEntry {
+  hash: string;
+  layer: GraphKaLayer;
+}
+
+export type SnapshotKaDecision = 'create' | 'skip' | 'update' | 'promote';
+
+/** Decide skip/create/update/promote from desired content vs the graph snapshot index. */
+export function decideKaAction(
+  desiredHash: string,
+  graphEntry: GraphKaEntry | null | undefined
+): SnapshotKaDecision {
+  if (!graphEntry) return 'create';
+  if (graphEntry.hash === desiredHash) {
+    return graphEntry.layer === 'swm' ? 'promote' : 'skip';
+  }
+  return 'update';
+}
+
 /** Deterministic SHA-256 of canonicalized quads, optionally ignoring volatile predicates. */
 export function hashQuads(
   quads: DkgQuad[],
@@ -133,49 +163,107 @@ async function resolveUal(
 }
 
 /**
- * Hash-first write to working memory only.
- * If lastPublishedHash matches quadsHash, returns unchanged with no DKG calls.
+ * Create a new KA in working memory, then promote it to verifiable memory.
  * When publish/update succeeds without a UAL, polls until a UAL appears.
  */
 export async function writeWorkingMemory(
   apiClient: DkgVersionClient,
   contextGraphId: string,
   kaName: string,
-  quads: DkgQuad[],
-  quadsHash: string,
-  lastPublishedHash: string | null
+  quads: DkgQuad[]
 ): Promise<KaVersionResult> {
-  if (lastPublishedHash && lastPublishedHash === quadsHash) {
-    return { ual: null, action: 'unchanged' };
-  }
-
   try {
-    const exists = await kaExists(apiClient, contextGraphId, kaName);
-    if (!exists) {
-      const published = await apiClient.publish(contextGraphId, kaName, quads);
-      const ual = await resolveUal(apiClient, contextGraphId, kaName, published.ual);
-      if (!ual) {
-        return {
-          ual: null,
-          status: published.status,
-          action: 'error',
-          error: `DKG publish succeeded but UAL was not available for ${kaName}`,
-        };
-      }
-      return { ual, status: published.status, action: 'created', recovered: published.recovered };
-    }
-
-    const updated = await apiClient.update(contextGraphId, kaName, quads);
-    const ual = await resolveUal(apiClient, contextGraphId, kaName, updated.ual);
+    const published = await apiClient.publish(contextGraphId, kaName, quads);
+    const ual = await resolveUal(apiClient, contextGraphId, kaName, published.ual);
     if (!ual) {
       return {
         ual: null,
-        status: updated.status,
+        status: published.status,
         action: 'error',
-        error: `DKG update succeeded but UAL was not available for ${kaName}`,
+        error: `DKG publish succeeded but UAL was not available for ${kaName}`,
       };
     }
-    return { ual, status: updated.status, action: 'updated', recovered: updated.recovered };
+    const promoted = await apiClient.promoteToVm(contextGraphId, kaName);
+    return {
+      ual: promoted.ual ?? ual,
+      status: promoted.status ?? published.status,
+      action: 'created',
+      recovered: promoted.recovered ?? published.recovered,
+    };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (!/already exists|already minted|KaIdAlreadyMinted/i.test(message)) {
+      return { ual: null, action: 'error', error: message };
+    }
+    try {
+      const promoted = await apiClient.promoteToVm(contextGraphId, kaName);
+      const ual = await resolveUal(apiClient, contextGraphId, kaName, promoted.ual);
+      return {
+        ual,
+        status: promoted.status,
+        action: promoted.ual ? 'created' : 'error',
+        error: promoted.ual ? undefined : `DKG promote succeeded but UAL was not available for ${kaName}`,
+        recovered: promoted.recovered,
+      };
+    } catch (promoteError) {
+      return {
+        ual: null,
+        action: 'error',
+        error: promoteError instanceof Error ? promoteError.message : String(promoteError),
+      };
+    }
+  }
+}
+
+/** Skip, create, update, or finish-promote a KA from a graph snapshot index entry. */
+export async function syncKaFromSnapshot(
+  apiClient: DkgVersionClient,
+  contextGraphId: string,
+  kaName: string,
+  quads: DkgQuad[],
+  desiredHash: string,
+  graphEntry: GraphKaEntry | null | undefined
+): Promise<KaVersionResult> {
+  const decision = decideKaAction(desiredHash, graphEntry);
+
+  if (decision === 'skip') {
+    return { ual: null, action: 'unchanged' };
+  }
+
+  if (decision === 'create') {
+    return writeWorkingMemory(apiClient, contextGraphId, kaName, quads);
+  }
+
+  if (decision === 'promote') {
+    try {
+      const promoted = await apiClient.promoteToVm(contextGraphId, kaName);
+      const ual = await resolveUal(apiClient, contextGraphId, kaName, promoted.ual);
+      return {
+        ual,
+        status: promoted.status,
+        action: promoted.ual ? 'created' : 'error',
+        error: promoted.ual ? undefined : `DKG promote succeeded but UAL was not available for ${kaName}`,
+        recovered: promoted.recovered,
+      };
+    } catch (e) {
+      return {
+        ual: null,
+        action: 'error',
+        error: e instanceof Error ? e.message : String(e),
+      };
+    }
+  }
+
+  try {
+    const updated = await apiClient.updateVm(contextGraphId, kaName, quads);
+    const ual = await resolveUal(apiClient, contextGraphId, kaName, updated.ual);
+    return {
+      ual,
+      status: updated.status,
+      action: updated.ual ? 'updated' : 'error',
+      error: updated.ual ? undefined : `DKG VM update succeeded but UAL was not available for ${kaName}`,
+      recovered: updated.recovered,
+    };
   } catch (e) {
     return {
       ual: null,

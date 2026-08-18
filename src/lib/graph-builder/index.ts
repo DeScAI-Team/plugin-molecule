@@ -18,13 +18,18 @@ export {
   getLatestPublishedHash,
   kaExists,
   writeWorkingMemory,
+  syncKaFromSnapshot,
+  decideKaAction,
   promoteOrDiscard,
   recordKaEvent,
   DEFAULT_VOLATILE_COLUMNS,
+  VOLATILE_COLUMNS_BY_KA_TYPE,
   type KaAction,
   type KaVersionResult,
   type DkgVersionClient,
   type KaEventRecord,
+  type GraphKaEntry,
+  type SnapshotKaDecision,
 } from './versioning.js';
 export {
   getPool,

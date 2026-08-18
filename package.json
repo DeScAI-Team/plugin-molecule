@@ -60,7 +60,7 @@
     "add-files": "node scripts/add-files.mjs",
     "snapshot-api": "node scripts/graph-snapshot-server.mjs",
     "promote": "node scripts/promote-wm-to-vm.mjs",
-    "test": "node --test dist/lib/events/hash.test.js"
+    "test": "node --test dist/lib/events/hash.test.js dist/lib/graph-builder/versioning.test.js"
   },
   "agentConfig": {
     "pluginType": "elizaos:plugin:1.0.0",

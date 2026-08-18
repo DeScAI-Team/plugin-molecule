@@ -1,12 +1,13 @@
 export {
+  allEntities,
   buildContextGraphSnapshot,
-  hashEntityTriples,
   entityToQuads,
   getTriplesForSubject,
-  allEntities,
+  hashEntityTriples,
   type BuildSnapshotInput,
   type SnapshotConfig,
 } from './build-snapshot.js';
+export { loadGraphKaIndex } from './ka-index.js';
 export {
   startSnapshotServer,
   type SnapshotServerConfig,

@@ -3,13 +3,12 @@
  *
  * Thin wrapper around the scripts in plugin-molecule/scripts:
  *   1. discover.mjs
- *   2. graph-builder.mjs (WM-only)
- *   3. build-ipnfts-and-labs.mjs (WM-only)
- *   4. add-files.mjs (WM-only)
- *   5. promote-wm-to-vm.mjs (snapshot-based dedup + promotion)
+ *   2. graph-builder.mjs (snapshot-gated org sync)
+ *   3. build-ipnfts-and-labs.mjs (snapshot-gated lab/IP-NFT sync)
+ *   4. add-files.mjs (snapshot-gated file sync)
  *
- * Builders write to working memory only; promotion to verifiable memory runs
- * separately via the snapshot-based promoter.
+ * Each builder snapshots the context graph and only creates missing KAs or
+ * updates ones whose content hash changed.
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -21,13 +20,12 @@ import { Service, logger, type IAgentRuntime } from '@elizaos/core';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
-/** Ordered pipeline steps. Builders write WM-only; promoter handles VM. */
+/** Ordered pipeline steps. Snapshot of the graph gates skip/create/update. */
 const PIPELINE_STEPS: ReadonlyArray<{ script: string; args: string[] }> = [
   { script: 'discover.mjs', args: [] },
   { script: 'graph-builder.mjs', args: [] },
   { script: 'build-ipnfts-and-labs.mjs', args: [] },
   { script: 'add-files.mjs', args: [] },
-  { script: 'promote-wm-to-vm.mjs', args: [] },
 ];
 
 function getScriptsDir(): string {
@@ -61,7 +59,7 @@ function getNodePath(): string {
 export class MoleculePipelineService extends Service {
   static serviceType = 'molecule-pipeline';
   capabilityDescription =
-    'Runs the Molecule discovery, graph-builder, labs/IP-NFT, and file pipelines in order, then promotes working-memory KAs to verifiable memory via snapshot-based dedup.';
+    'Runs the Molecule discovery, graph-builder, labs/IP-NFT, and file pipelines in order. Each publish step snapshots the context graph and only creates missing KAs or updates changed ones.';
 
   private intervalId: ReturnType<typeof setInterval> | null = null;
   private running = false;

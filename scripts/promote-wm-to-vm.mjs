@@ -1,13 +1,8 @@
 #!/usr/bin/env node
 /**
- * Promote working-memory KAs to verifiable memory after snapshot-based dedup.
- *
- * Flow:
- *   1. Build WM + VM snapshots (with triples) for the configured context graph.
- *   2. Hash each VM KA by kaName.
- *   3. For each WM KA, compare its content hash to the VM hash.
- *   4. Promote new KAs, update changed ones, discard exact duplicates.
- *   5. Record ka_published / ka_updated / ka_discarded events.
+ * Optional leftover sweeper: promote WM drafts that never made it to VM.
+ * The main pipeline no longer needs this — builders snapshot the graph and
+ * skip/create/update against VM+SWM directly.
  */
 import { graphBuilderConfig } from '../dist/config.js';
 import {
@@ -19,7 +14,7 @@ import { DaemonApiClient } from '../dist/lib/graph-builder/dkg-publish.js';
 import {
   promoteOrDiscard,
   recordKaEvent,
-  DEFAULT_VOLATILE_COLUMNS,
+  VOLATILE_COLUMNS_BY_KA_TYPE,
 } from '../dist/lib/graph-builder/versioning.js';
 import {
   buildContextGraphSnapshot,
@@ -31,21 +26,13 @@ import {
 
 const PREDICATE_BASE = graphBuilderConfig.orgsPredicateBase;
 
-const volatileColumnsByType = {
-  Organization: DEFAULT_VOLATILE_COLUMNS,
-  Lab: ['timestamp', 'lab_data'],
-  IPNFT: ['timestamp', 'enriched_data_hash'],
-  File: ['timestamp', 'source_ipnft_ids'],
-  Unknown: DEFAULT_VOLATILE_COLUMNS,
-};
-
 function resolveAuthTokenPath(path) {
   if (path.startsWith('~/')) return `${process.env.HOME}/${path.slice(2)}`;
   return path;
 }
 
 function getVolatileColumns(entity) {
-  return volatileColumnsByType[entity.kaType] ?? DEFAULT_VOLATILE_COLUMNS;
+  return VOLATILE_COLUMNS_BY_KA_TYPE[entity.kaType] ?? VOLATILE_COLUMNS_BY_KA_TYPE.Unknown;
 }
 
 async function asyncPool(concurrency, items, fn) {

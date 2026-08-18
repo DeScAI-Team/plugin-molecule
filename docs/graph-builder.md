@@ -8,7 +8,7 @@ The graph-builder takes enriched discovery data (and Molecule Labs / dataroom AP
 2. **Builds org KAs** via `scripts/graph-builder.mjs`.
 3. **Builds lab + IP-NFT KAs** via `scripts/build-ipnfts-and-labs.mjs` (labs sit between orgs and IP-NFTs when a lab exists).
 4. **Builds file KAs** via `scripts/add-files.mjs` from Molecule dataroom files (named by file path; content hash as literal; `lab_ipnft` edges for lab IP-NFTs).
-5. **Records `ka_published` / `ka_updated` events** in the `events` table so future runs can skip unchanged data.
+5. **Snapshots the context graph** and only creates KAs that are missing, updates ones whose content changed, and skips the rest. `events` is an audit log, not the skip source.
 
 ## Target graph shape
 
@@ -22,18 +22,17 @@ Edge direction follows the child→parent convention used in the actual quads (`
 
 ## Entry points / run order
 
-Builders now write to **working memory only**. Promotion to verifiable memory happens in a separate, snapshot-based dedup step.
+Builders snapshot VM (+ SWM leftovers) and skip/create/update against that index. Discovery is unchanged.
 
 ```bash
 cd plugin-molecule
 node scripts/discover.mjs                 # populate discoveries
-node scripts/graph-builder.mjs            # orgs table + org KAs (WM only)
-node scripts/build-ipnfts-and-labs.mjs    # ipnfts + labs tables + KAs (WM only)
-node scripts/add-files.mjs                # files table + file KAs (WM only)
-node scripts/promote-wm-to-vm.mjs         # promote/discard/update against VM snapshot
+node scripts/graph-builder.mjs            # orgs table + snapshot-gated org KAs
+node scripts/build-ipnfts-and-labs.mjs    # ipnfts + labs tables + snapshot-gated KAs
+node scripts/add-files.mjs                # files table + snapshot-gated file KAs
 ```
 
-`MoleculePipelineService` runs all five steps in order.
+`MoleculePipelineService` runs those four steps in order. `scripts/promote-wm-to-vm.mjs` is an optional leftover sweeper, not part of the main loop.
 
 ### `scripts/graph-builder.mjs`
 
@@ -110,19 +109,20 @@ N-Quads builder. Converts a Postgres table row into RDF-style quads for DKG publ
 
 ### `src/lib/graph-builder/versioning.ts`
 
-Hash-based versioning and event tracking. Prevents unnecessary DKG writes when data has not meaningfully changed.
+Hash-based skip/create/update against a graph snapshot, plus event tracking.
 
 - `hashQuads()` — deterministic SHA-256 of the quad set, excluding volatile predicates.
-- `writeWorkingMemory()` — hash-first create/update in working memory only.
-- `promoteOrDiscard()` — compares a WM KA to the VM snapshot and promotes, updates, or discards it.
-- `recordKaEvent()` — writes `ka_published` / `ka_updated` / `ka_discarded` with the quad hash and UAL.
+- `decideKaAction()` — skip / create / update / promote from desired hash vs VM/SWM index.
+- `syncKaFromSnapshot()` — runs that decision against the daemon.
+- `writeWorkingMemory()` — create path: WM publish then promote to VM.
+- `recordKaEvent()` — audit log only (`ka_published` / `ka_updated` / `ka_discarded`).
 
 ### `src/lib/graph-builder/dkg-publish.ts`
 
 DKG daemon API client and table-agnostic publisher.
 
 - `DaemonApiClient` — low-level primitives: publish / update / status / discard / `promoteToVm` / `updateVm` / `waitForUal` against the local DKG HTTP API. `promoteToVm` retries transient chain-RPC errors (429 / getBlock) with exponential backoff.
-- `publishTable()` — loops over table rows, builds quads, decides create/update/skip, records events to WM only.
+- `publishTable()` — snapshots VM+SWM, hashes each DB row, skips unchanged KAs, creates missing ones, updates changed ones.
 - `publishOrgs()` — convenience wrapper for the configured `orgs` table.
 - WM publishes that return `201` without a UAL are treated as success; `writeWorkingMemory` then polls `getStatus` (via `waitForUal`) until `ual`/`reservedUal` appears or the wait timeout expires.
 
@@ -179,34 +179,29 @@ Labs and files use fixed namespaces in code:
 - Labs: `https://descai.org/ontology/lab`
 - Files: `https://descai.org/ontology/file`
 
-The builder scripts are WM-only; VM promotion is handled by `scripts/promote-wm-to-vm.mjs`:
+The builder scripts snapshot the graph and skip/create/update:
 
 ```bash
-node scripts/graph-builder.mjs              # working memory only
-node scripts/build-ipnfts-and-labs.mjs      # working memory only
-node scripts/add-files.mjs                  # working memory only
-node scripts/promote-wm-to-vm.mjs          # snapshot-based dedup + VM promotion
+node scripts/graph-builder.mjs              # snapshot-gated org sync
+node scripts/build-ipnfts-and-labs.mjs      # snapshot-gated lab/IP-NFT sync
+node scripts/add-files.mjs                  # snapshot-gated file sync
 ```
 
 ## Hashing and cost guard
 
-`publishTable` / `publishFiles` compute a **stable hash** of the quads before talking to DKG. Volatile columns (`timestamp`, etc.) are excluded.
+`publishTable` / `publishFiles` compute a **stable hash** of the quads and compare it to a snapshot of VM (+ SWM leftovers). Volatile columns (`timestamp`, etc.) are excluded.
 
-Flow per row (WM-only):
+Flow per row:
 
 1. Build quads from the row.
 2. Compute `quadsHash` ignoring volatile predicates.
-3. Look up the last published hash from `events`.
-4. If the hashes match, mark `unchanged` and skip.
-5. Otherwise create or update in **working memory** and record an event.
+3. Look up that KA in the graph snapshot index.
+4. If missing → create (WM + promote).
+5. If SWM-only and hash matches → promote.
+6. If VM hash matches → skip.
+7. If hash differs → update VM.
 
-After the builders run, `scripts/promote-wm-to-vm.mjs` builds WM and VM snapshots, hashes each KA, and decides:
-
-- **VM missing** → promote (share + vm/publish).
-- **VM hash differs** → update VM (pull-from + write + finalize + share + vm/publish).
-- **VM hash matches** → discard the WM draft (duplicate).
-
-A weekly run with no new data makes **zero DKG calls** and spends **zero gas**.
+A weekly run with no new data makes **zero DKG writes** and spends **zero gas**.
 
 ## Related docs
 

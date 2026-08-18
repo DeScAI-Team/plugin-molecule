@@ -82,15 +82,15 @@ Query parameters:
 
 When `includeTriples=true` and `includeFiles=false`, the `triples` array excludes file triples and the grouped `files` array is empty.
 
-## Snapshot-based promotion helpers
+## Snapshot-based sync helpers
 
-`src/lib/graph-snapshot/build-snapshot.ts` exports helpers used by the WM -> VM promoter:
+`src/lib/graph-snapshot/build-snapshot.ts` and `ka-index.ts` are used by the publishers to skip unchanged KAs:
 
-- `hashEntityTriples(entity, allTriples, predicateBase, volatileColumns)` — recompute the same content hash the local publisher uses, but from a snapshot view. This lets the promoter compare a WM KA to a VM KA by content rather than by UAL.
-- `getTriplesForSubject(triples, subject)` — extract all triples for a single KA from the global `triples` array.
-- `allEntities(snapshot)` — flatten the grouped arrays into one iterable for comparison loops.
+- `loadGraphKaIndex()` — VM + SWM hash index keyed by `kaName` (VM wins).
+- `hashEntityTriples(entity, allTriples, predicateBase, volatileColumns)` — same content hash the publisher uses for DB-produced quads.
+- `getTriplesForSubject(triples, subject)` / `allEntities(snapshot)` — extract and flatten snapshot data.
 
-See `scripts/promote-wm-to-vm.mjs` for the full two-phase flow: builders write to WM, the promoter reads WM + VM snapshots, hashes each KA, and promotes, updates, or discards based on the VM comparison.
+Builders call `loadGraphKaIndex` before publishing. `scripts/promote-wm-to-vm.mjs` remains an optional leftover sweeper.
 
 ## Configuration
 
@@ -109,6 +109,7 @@ Isolated under `src/lib/graph-snapshot`:
 - `types.ts` — snapshot + request option types.
 - `dkg-client.ts` — read-only DKG daemon client (`/api/query`, status lookup).
 - `build-snapshot.ts` — SPARQL generation, folding bindings into entities/edges, optional UAL enrichment.
+- `ka-index.ts` — VM+SWM content-hash index used by publishers.
 - `server.ts` — `node:http` server.
 - `index.ts` — public exports.
 

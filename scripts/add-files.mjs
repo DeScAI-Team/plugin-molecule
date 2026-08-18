@@ -63,7 +63,7 @@ async function main() {
   console.log(`Events DB: ${discoveryConfig.eventsPostgresUrl}`);
   console.log(`DKG API: ${graphBuilderConfig.dkgApiUrl}`);
   console.log(`Context graph: ${graphBuilderConfig.dkgContextGraphId}`);
-  console.log(`Publish mode: WM-only (promotion runs separately)`);
+  console.log(`Publish mode: snapshot-gated (skip unchanged, create missing, update changed)`);
   console.log(`Files table: ${FILES_TABLE}`);
   console.log(`Local files dir: ${FILES_DIR}`);
 

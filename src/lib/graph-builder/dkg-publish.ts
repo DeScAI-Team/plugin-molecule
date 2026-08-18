@@ -5,14 +5,15 @@ import { graphBuilderConfig } from './config.js';
 import { getPool } from './db.js';
 import { buildRowQuads, type DkgQuad, type PlatformLink, type UriLink } from './quads.js';
 import {
-  getLatestPublishedHash,
   hashQuads,
-  writeWorkingMemory,
+  syncKaFromSnapshot,
   recordKaEvent,
   DEFAULT_VOLATILE_COLUMNS,
+  VOLATILE_COLUMNS_BY_KA_TYPE,
   type KaAction,
   type DkgVersionClient,
 } from './versioning.js';
+import { loadGraphKaIndex } from '../graph-snapshot/ka-index.js';
 
 export interface TablePublishConfig {
   table: string;
@@ -25,6 +26,7 @@ export interface TablePublishConfig {
   platformPredicate?: string;
   links?: UriLink[];
   volatileColumns?: string[];
+  snapshotTypes?: Array<'org' | 'lab' | 'ipnft' | 'file'>;
   eventsClient?: pg.PoolClient;
 }
 
@@ -450,6 +452,29 @@ export async function publishTable(config: TablePublishConfig): Promise<PublishR
   const rows = await loadRows(config.table);
   const client = new DaemonApiClient(graphBuilderConfig.dkgApiUrl, token);
   const contextGraphId = config.contextGraphId ?? graphBuilderConfig.dkgContextGraphId;
+  const namePrefix = config.namePrefix ?? 'ka';
+  const snapshotTypes = config.snapshotTypes ?? (
+    namePrefix === 'org' || namePrefix === 'lab' || namePrefix === 'ipnft' || namePrefix === 'file'
+      ? [namePrefix]
+      : (['org', 'lab', 'ipnft'] as Array<'org' | 'lab' | 'ipnft' | 'file'>)
+  );
+  const graphIndex = await loadGraphKaIndex({
+    contextGraphId,
+    types: snapshotTypes,
+    includeFiles: snapshotTypes.includes('file'),
+  });
+  const kaType =
+    namePrefix === 'org'
+      ? 'Organization'
+      : namePrefix === 'lab'
+        ? 'Lab'
+        : namePrefix === 'ipnft'
+          ? 'IPNFT'
+          : namePrefix === 'file'
+            ? 'File'
+            : 'Unknown';
+  const volatileColumns =
+    config.volatileColumns ?? VOLATILE_COLUMNS_BY_KA_TYPE[kaType] ?? DEFAULT_VOLATILE_COLUMNS;
   const results: PublishResult[] = [];
 
   const platform: PlatformLink | undefined =
@@ -482,35 +507,15 @@ export async function publishTable(config: TablePublishConfig): Promise<PublishR
         continue;
       }
 
-      const name = `${config.namePrefix ?? 'ka'}-${anchor}`;
-      const quadsHash = hashQuads(
-        quads,
-        config.predicateBase,
-        config.volatileColumns ?? DEFAULT_VOLATILE_COLUMNS
-      );
-
-      let lastPublishedHash: string | null = null;
-      if (config.eventsClient) {
-        lastPublishedHash = await getLatestPublishedHash(
-          config.eventsClient,
-          contextGraphId,
-          name
-        );
-      }
-
-      // Hash-first: skip DKG entirely when content is unchanged.
-      if (lastPublishedHash && lastPublishedHash === quadsHash) {
-        results.push({ rowId: anchor, ual: null, action: 'unchanged' });
-        continue;
-      }
-
-      const versioned = await writeWorkingMemory(
+      const name = `${namePrefix}-${anchor}`;
+      const quadsHash = hashQuads(quads, config.predicateBase, volatileColumns);
+      const versioned = await syncKaFromSnapshot(
         client,
         contextGraphId,
         name,
         quads,
         quadsHash,
-        lastPublishedHash
+        graphIndex.get(name)
       );
 
       if (
